@@ -15,7 +15,21 @@ DATA = BASE / "cleaned_data"
 
 @st.cache_data
 def load_data():
-    orders = pd.read_csv(DATA / "cleaned_all_orders.csv")
+    orders = pd.read_csv(
+    DATA / "delivered_orders.csv",
+    usecols=[
+        "order_id",
+        "city",
+        "created_at_ist",
+        "gmv",
+        "discount",
+        "delivery_fee"
+    ],
+    dtype={
+        "order_id": "string",
+        "city": "category"
+    }
+)
     orders["created_at_ist"] = pd.to_datetime(
         orders["created_at_ist"], errors="coerce"
     )
@@ -28,7 +42,7 @@ def load_data():
         lambda h: "Night (00–03)" if h in [0, 1, 2, 3] else "Day (04–23)"
     )
 
-    delivered = orders[orders["status"] == "DELIVERED"].copy()
+    delivered = orders
     delivered["net_revenue"] = (
         0.22 * (delivered["gmv"] - delivered["discount"])
         + delivered["delivery_fee"]
@@ -224,7 +238,7 @@ st.dataframe(
             "hour", "gmv", "discount",
             "delivery_fee", "net_revenue", "variable_cm"
         ]
-    ].sort_values("created_at_ist", ascending=False),
+    ].sort_values("created_at_ist", ascending=False).head(500),
     use_container_width=True,
     height=350
 )
