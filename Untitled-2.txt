@@ -1,7 +1,0 @@
-mark = int(input('enter the number:'))
-if (mark >= 90):
-    print("GREET")
-elif (mark >= 50):
-    print("AVERAGE")
-else:
-    print("NEED IMPROVEMENT")
