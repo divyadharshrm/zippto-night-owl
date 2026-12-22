@@ -1,0 +1,134 @@
+question,answer,sql_query
+Q1 Delivered orders after cleaning (all weeks),316981,"
+SELECT COUNT(*) AS delivered_orders
+FROM read_csv_auto('cleaned_data/delivered_orders.csv')
+"
+Q2 Net GMV by city since launch,"[{'city': 'Bengaluru', 'net_gmv': 32123771.74}, {'city': 'Mumbai', 'net_gmv': 29164027.49}, {'city': 'Gurugram', 'net_gmv': 17017372.66}, {'city': 'Hyderabad', 'net_gmv': 16815852.52}]","
+SELECT city,
+       ROUND(SUM(gmv + refund_gmv), 2) AS net_gmv
+FROM orders
+GROUP BY city
+ORDER BY net_gmv DESC
+"
+Q3 Night order share (%) since launch,16.89,"
+SELECT ROUND(
+    100.0 * COUNT(*) FILTER (WHERE period = 'Night')
+    / COUNT(*), 2
+) AS night_order_share_pct
+FROM orders
+"
+Q4 Night and day average order value,"[{'period': 'Day', 'average_order_value': 575.3}, {'period': 'Night', 'average_order_value': 475.08}]","
+SELECT period,
+       ROUND(AVG(gmv), 2) AS average_order_value
+FROM orders
+GROUP BY period
+ORDER BY period
+"
+Q5 On-time delivery percentage,"[{'period': 'Day', 'on_time_pct': 66.58}, {'period': 'Night', 'on_time_pct': 80.31}]","
+SELECT period,
+       ROUND(
+         100.0 * COUNT(*) FILTER (
+           WHERE delivered_minutes <= promised_minutes
+         ) / COUNT(*), 2
+       ) AS on_time_pct
+FROM orders
+GROUP BY period
+ORDER BY period
+"
+Q6 Contribution margin per order,"[{'period': 'Day', 'orders': 144383, 'total_cm': 13699481.55, 'cm_per_order': 94.88}, {'period': 'Night', 'orders': 29343, 'total_cm': -751693.05, 'cm_per_order': -25.62}]","
+SELECT period,
+       SUM(variable_cm) AS variable_contribution
+FROM orders
+GROUP BY period
+
+-- Subtract all night-enabled store-night fixed costs from Night."
+Q7 City with most negative CM per night order,"[{'city': 'Hyderabad', 'orders': 5061, 'variable_cm': 238499.58, 'fixed_store_cost': 524400.0, 'total_night_cm': -285900.42, 'cm_per_night_order': -56.49}, {'city': 'Gurugram', 'orders': 5239, 'variable_cm': 234978.1, 'fixed_store_cost': 524400.0, 'total_night_cm': -289421.9, 'cm_per_night_order': -55.24}, {'city': 'Mumbai', 'orders': 8973, 'variable_cm': 404482.13, 'fixed_store_cost': 524400.0, 'total_night_cm': -119917.87, 'cm_per_night_order': -13.36}, {'city': 'Bengaluru', 'orders': 10070, 'variable_cm': 467947.14, 'fixed_store_cost': 524400.0, 'total_night_cm': -56452.86, 'cm_per_night_order': -5.61}]","
+SELECT city,
+       SUM(variable_cm) AS variable_cm,
+       COUNT(*) AS night_orders
+FROM orders
+WHERE period = 'Night'
+GROUP BY city
+ORDER BY city
+
+-- Subtract 4 * 57 * 2300 fixed cost per city."
+Q8 Night repeat rate,"[{'night_customers': 8968, 'repeat_customers': 7687, 'night_repeat_rate_pct': 85.72}]","
+WITH customer_nights AS (
+    SELECT customer_id, COUNT(*) AS night_orders
+    FROM orders
+    WHERE period = 'Night'
+    GROUP BY customer_id
+)
+SELECT
+    COUNT(*) AS night_customers,
+    COUNT(*) FILTER (WHERE night_orders >= 2) AS repeat_customers,
+    ROUND(
+      100.0 * COUNT(*) FILTER (WHERE night_orders >= 2)
+      / COUNT(*), 2
+    ) AS night_repeat_rate_pct
+FROM customer_nights
+"
+Q9 Refund rate night and day,"[{'period': 'Day', 'gross_gmv': 83063651.18, 'refund_gmv': -1503782.75, 'refund_rate_pct': 1.81}, {'period': 'Night', 'gross_gmv': 13940154.26, 'refund_gmv': -378998.28, 'refund_rate_pct': 2.72}]","
+WITH sales AS (
+    SELECT period, SUM(gmv) AS gross_gmv
+    FROM orders
+    GROUP BY period
+),
+refunds AS (
+    SELECT period, SUM(gmv) AS refund_gmv
+    FROM refund_link
+    GROUP BY period
+)
+SELECT sales.period,
+       ROUND(sales.gross_gmv, 2) AS gross_gmv,
+       ROUND(COALESCE(refunds.refund_gmv, 0), 2) AS refund_gmv,
+       ROUND(
+         100.0 * ABS(COALESCE(refunds.refund_gmv, 0))
+         / NULLIF(sales.gross_gmv, 0), 2
+       ) AS refund_rate_pct
+FROM sales
+LEFT JOIN refunds USING (period)
+ORDER BY sales.period
+"
+Q10 Duplicate order rows removed,3702,"
+SELECT COUNT(*) AS extra_duplicate_order_rows
+FROM (
+    SELECT order_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY order_id ORDER BY order_id
+           ) AS rn
+    FROM read_csv_auto('orders.csv')
+)
+WHERE rn > 1
+"
+Q11 Raw rows with UTC timestamps,102224,"
+SELECT COUNT(*) AS raw_utc_timestamp_rows
+FROM read_csv_auto('orders.csv')
+WHERE ends_with(CAST(created_at AS VARCHAR), 'Z')
+"
+Q12 Experiment night orders per assigned user and lift,"{'groups': [{'experiment_group': 'control', 'assigned_users': 20902, 'night_orders': 13589.0, 'night_orders_per_assigned_user': 0.6501}, {'experiment_group': 'free_delivery', 'assigned_users': 21098, 'night_orders': 15754.0, 'night_orders_per_assigned_user': 0.7467}], 'lift_pct': np.float64(14.859252422704202)}","
+WITH night_orders_per_customer AS (
+    SELECT customer_id, COUNT(*) AS night_orders
+    FROM orders
+    WHERE period = 'Night'
+    GROUP BY customer_id
+),
+group_results AS (
+    SELECT
+        a.experiment_group,
+        COUNT(*) AS assigned_users,
+        SUM(COALESCE(n.night_orders, 0)) AS night_orders
+    FROM assignments a
+    LEFT JOIN night_orders_per_customer n
+      ON a.customer_id = n.customer_id
+    GROUP BY a.experiment_group
+)
+SELECT
+    experiment_group,
+    assigned_users,
+    night_orders,
+    ROUND(1.0 * night_orders / assigned_users, 4)
+        AS night_orders_per_assigned_user
+FROM group_results
+ORDER BY experiment_group
+"
